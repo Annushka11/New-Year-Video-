@@ -104,7 +104,6 @@ footer{border-top:1px solid var(--line);padding:25px 0;color:var(--muted);font-s
    const dates=document.createElement('small');dates.textContent=[p.b,p.d].filter(Boolean).join(' – ');dates.style.cssText='display:block;margin-top:5px;color:#81766a;font-size:10px';
    info.append(name,dates);el.append(info);el.onclick=()=>showPerson(p);canvas.append(el);cardNodes.set(p.i,el);
   };
-  shownIds=[...positions.keys()];
   shownIds.forEach(id=>makeCard(byId.get(id)));
   host.innerHTML='';host.style.cssText='height:720px;overflow:auto;background:#fbf8f2;border:1px solid #d8cbbb;border-radius:8px;padding:12px';
   host.append(canvas);
