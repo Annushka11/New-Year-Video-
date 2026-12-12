@@ -42,8 +42,7 @@ footer{border-top:1px solid var(--line);padding:25px 0;color:var(--muted);font-s
   const bytes=Uint8Array.from(atob(encoded.trim()),c=>c.charCodeAt(0));
   const data=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
   const people=data.people, families=data.families, byId=new Map(people.map(p=>[p.i,p]));
-  // Put Anna at the centre; ancestors above, descendants below.
-  const root=people.find(p=>(p.n||'').toLocaleLowerCase('ru').includes('анна')&&(p.n||'').toLocaleLowerCase('ru').includes('курткезова'))||people[0];
+  const root=people.find(p=>(p.n||'').includes('Анна')&&(p.n||'').includes('Курткезова')&&(p.b||'').includes('1992'))||people[0];
   const famByPerson=new Map();
   families.forEach(f=>[f.h,f.w,...f.c].filter(Boolean).forEach(id=>{if(!famByPerson.has(id))famByPerson.set(id,[]);famByPerson.get(id).push(f)}));
   const levels=new Map([[root.i,0]]), queue=[root.i];
@@ -51,36 +50,41 @@ footer{border-top:1px solid var(--line);padding:25px 0;color:var(--muted);font-s
    const id=queue.shift(), level=levels.get(id);
    (famByPerson.get(id)||[]).forEach(f=>{
     const parents=[f.h,f.w].filter(x=>x&&byId.has(x));
-    const spouse=parents.find(x=>x!==id);
-    if(spouse&&!levels.has(spouse)){levels.set(spouse,level);queue.push(spouse)}
     if(f.c.includes(id)){
      parents.forEach(x=>{if(!levels.has(x)){levels.set(x,level-1);queue.push(x)}});
      f.c.filter(x=>x!==id&&byId.has(x)).forEach(x=>{if(!levels.has(x)){levels.set(x,level);queue.push(x)}});
     } else if(parents.includes(id)){
+     const spouse=parents.find(x=>x!==id);
+     if(spouse&&!levels.has(spouse)){levels.set(spouse,level);queue.push(spouse)}
      f.c.filter(x=>byId.has(x)).forEach(x=>{if(!levels.has(x)){levels.set(x,level+1);queue.push(x)}});
     }
    });
   }
-  const minLevel=Math.min(...levels.values()), offset= -minLevel;
-  const nodes=people.filter(p=>levels.has(p.i)).map(p=>({id:p.i,label:p.n||'Имя не указано',level:levels.get(p.i)+offset,
+  const visible=(id)=>levels.has(id)&&levels.get(id)>=-4&&levels.get(id)<=3;
+  const shown=people.filter(p=>visible(p.i));
+  const nodes=shown.map(p=>({id:p.i,label:p.n||'Имя не указано',level:levels.get(p.i),
    shape:p.p?'circularImage':'box',image:p.p||undefined,
-   brokenImage:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#e9e0d3"/><circle cx="50" cy="37" r="18" fill="#b9a18b"/><path d="M15 100c2-24 16-36 35-36s33 12 35 36" fill="#b9a18b"/></svg>'),
    size:p.i===root.i?42:(p.p?28:12),shapeProperties:{useBorderWithImage:true},
    color:{background:p.i===root.i?'#d9b59c':(p.s==='F'?'#f0e2d7':'#e3e8e4'),border:p.i===root.i?'#a86f50':(p.s==='F'?'#bd9279':'#8d9f91')},
    font:{face:'DM Sans',size:p.i===root.i?17:13,color:'#40372f',bold:p.i===root.i},borderWidth:p.i===root.i?3:1.5,margin:10}));
-  const edges=[];
-  families.forEach(f=>{
-   const parents=[f.h,f.w].filter(id=>id&&byId.has(id)&&levels.has(id));
-   if(parents.length===2)edges.push({from:parents[0],to:parents[1],dashes:true,color:{color:'#b99b83'},width:1.2});
-   f.c.filter(id=>byId.has(id)&&levels.has(id)).forEach(ch=>{
-    parents.forEach(par=>{if(levels.get(par)<levels.get(ch))edges.push({from:par,to:ch,arrows:'to',color:{color:'#c7b8a7'},width:1.4,smooth:{type:'cubicBezier',forceDirection:'vertical',roundness:.2}})});
-   });
+  const edges=[], hubs=[];
+  families.forEach((f,index)=>{
+   const parents=[f.h,f.w].filter(id=>id&&visible(id));
+   const children=f.c.filter(id=>visible(id));
+   if(!parents.length||!children.length)return;
+   const hubId='family-'+index;
+   const parentLevel=Math.max(...parents.map(id=>levels.get(id)));
+   const childLevel=Math.min(...children.map(id=>levels.get(id)));
+   const hubLevel=parentLevel<childLevel?parentLevel+0.5:childLevel-0.5;
+   hubs.push({id:hubId,label:'',level:hubLevel,shape:'dot',size:2,color:{background:'#b99b83',border:'#b99b83'},font:{size:1},physics:false});
+   parents.forEach(id=>edges.push({from:id,to:hubId,color:{color:'#b99b83'},width:1.2}));
+   children.forEach(id=>edges.push({from:hubId,to:id,color:{color:'#c7b8a7'},width:1.3,arrows:'to'}));
   });
-  const network=new vis.Network(document.getElementById('tree'),{nodes:new vis.DataSet(nodes),edges:new vis.DataSet(edges)},{autoResize:true,
+  const network=new vis.Network(document.getElementById('tree'),{nodes:new vis.DataSet([...nodes,...hubs]),edges:new vis.DataSet(edges)},{autoResize:true,
    interaction:{hover:true,navigationButtons:true,keyboard:{enabled:true},multiselect:false},
-   layout:{hierarchical:{enabled:true,direction:'UD',sortMethod:'directed',levelSeparation:175,nodeSpacing:145,treeSpacing:240,blockShifting:true,edgeMinimization:true,parentCentralization:true}},
-   physics:{enabled:false},edges:{smooth:{enabled:true},selectionWidth:2},nodes:{shadow:{enabled:true,color:'rgba(80,60,40,.12)',size:7,x:0,y:3}}});
-  count.textContent=people.length+' человек · центральная фигура: '+(root.n||'Анна Курткезова');
+   layout:{hierarchical:{enabled:true,direction:'UD',sortMethod:'directed',levelSeparation:155,nodeSpacing:125,treeSpacing:210,blockShifting:true,edgeMinimization:true,parentCentralization:true}},
+   physics:{enabled:false},edges:{smooth:{enabled:false},selectionWidth:2},nodes:{shadow:{enabled:true,color:'rgba(80,60,40,.10)',size:6,x:0,y:2}}});
+  count.textContent=shown.length+' из '+people.length+' человек · в центре: '+(root.n||'Анна Курткезова');
   function dateLabel(d){return d?d.replace(/\bJAN\b/i,'янв.').replace(/\bFEB\b/i,'февр.').replace(/\bMAR\b/i,'мар.').replace(/\bAPR\b/i,'апр.').replace(/\bMAY\b/i,'мая').replace(/\bJUN\b/i,'июня').replace(/\bJUL\b/i,'июля').replace(/\bAUG\b/i,'авг.').replace(/\bSEP\b/i,'сент.').replace(/\bOCT\b/i,'окт.').replace(/\bNOV\b/i,'нояб.').replace(/\bDEC\b/i,'дек.'):''}
   network.on('click',params=>{if(!params.nodes.length)return;const p=byId.get(params.nodes[0]);panel.innerHTML='';const h=document.createElement('h2');h.textContent=p.n||'Имя не указано';panel.append(h);
    if(p.p){const im=document.createElement('img');im.className='person-photo';im.src=p.p;im.alt=p.n;im.onerror=()=>im.remove();panel.insertBefore(im,h)}
@@ -98,7 +102,7 @@ footer{border-top:1px solid var(--line);padding:25px 0;color:var(--muted);font-s
   document.getElementById('up').onclick=()=>network.moveTo({scale:network.getScale()*1.25,animation:true});
   document.getElementById('down').onclick=()=>network.moveTo({scale:network.getScale()/1.25,animation:true});
   document.getElementById('search').addEventListener('input',e=>{const q=e.target.value.trim().toLocaleLowerCase('ru');if(!q){network.unselectAll();return}const p=people.find(x=>(x.n||'').toLocaleLowerCase('ru').includes(q));if(p){network.selectNodes([p.i]);network.focus(p.i,{scale:1.1,animation:{duration:450}})}});
-  network.fit({animation:{duration:700}}); if(root) network.focus(root.i,{scale:0.75,animation:{duration:700}});
+  network.fit({animation:{duration:700}}); if(root) network.focus(root.i,{scale:0.85,animation:{duration:700}});
  }catch(e){count.textContent='Не удалось загрузить древо';panel.innerHTML='<h2>Не удалось загрузить данные</h2><p>Обновите страницу чуть позже.</p>';console.error(e)}
 })();
 </script></body></html>
