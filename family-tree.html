@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f4efe6"><title>Семейное древо — Our Family Stories</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Playfair+Display:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<style>
+:root{--bg:#f4efe6;--panel:#e9e0d3;--text:#40372f;--muted:#81766a;--line:#d8cbbb;--accent:#a86f50}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:"DM Sans",sans-serif}
+.wrap{width:min(1400px,calc(100% - 40px));margin:auto}header{min-height:82px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);gap:20px}
+.brand{font:500 21px "Playfair Display",serif;text-decoration:none;color:var(--text)}nav a{margin-left:24px;color:#62564b;text-decoration:none;font-size:12px;letter-spacing:.06em}
+main{padding:55px 0 70px}.eyebrow{font-size:11px;letter-spacing:.16em;color:var(--accent);text-transform:uppercase}
+h1{font:500 clamp(42px,6vw,68px)/1.05 "Playfair Display",serif;margin:14px 0}.intro{max-width:680px;color:var(--muted);font-size:14px;line-height:1.8}
+.toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:28px 0 16px}
+input{font:14px "DM Sans",sans-serif;background:#fffaf4;border:1px solid var(--line);border-radius:3px;padding:13px 15px;color:var(--text);min-width:min(320px,100%)}
+button{font:12px "DM Sans",sans-serif;letter-spacing:.05em;padding:13px 16px;border:1px solid var(--accent);background:transparent;color:var(--text);cursor:pointer;border-radius:3px}button:hover{background:var(--accent);color:white}
+#count{color:var(--muted);font-size:12px;margin-left:auto}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:18px;align-items:stretch}
+#tree{height:690px;background:#fbf8f2;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+aside{background:#eee6db;border:1px solid var(--line);padding:22px;border-radius:4px;min-height:220px}
+aside h2{font:500 26px "Playfair Display",serif;margin:0 0 14px}aside p{font-size:13px;line-height:1.7;color:#62564b;margin:8px 0}
+.person-photo{width:100%;max-height:230px;object-fit:cover;border-radius:3px;margin:0 0 16px}
+.hint{font-size:12px;color:var(--muted);line-height:1.7;margin-top:18px}
+footer{border-top:1px solid var(--line);padding:25px 0;color:var(--muted);font-size:11px;display:flex;justify-content:space-between}
+@media(max-width:850px){header{align-items:flex-start;flex-direction:column;padding:20px 0}nav a{margin:0 16px 0 0}.layout{grid-template-columns:1fr}#tree{height:62vh;min-height:440px}aside{min-height:160px}#count{margin-left:0}}
+</style></head>
+<body>
+<header class="wrap"><a class="brand" href="index.html">Our Family Stories</a><nav><a href="index.html">Главная</a><a href="2020-2027.html">2020/2027</a></nav></header>
+<main class="wrap">
+<div class="eyebrow">Наши корни · Наши поколения</div><h1>Семейное древо</h1>
+<p class="intro">История семьи Курткезовых — люди, поколения и родственные связи, собранные в одном месте. Нажмите на человека, чтобы увидеть его данные. Древо можно перемещать, приближать и отдалять.</p>
+<div class="toolbar"><input id="search" type="search" placeholder="Найти родственника по имени…"><button id="fit">Показать всё древо</button><button id="up">Увеличить</button><button id="down">Уменьшить</button><span id="count">Загружаю семейное древо…</span></div>
+<div class="layout"><div id="tree" aria-label="Интерактивное семейное древо"></div><aside id="details"><h2>Выберите родственника</h2><p>Нажмите на карточку в древе, чтобы увидеть имя, даты и фотографию, если она есть.</p><p class="hint">На компьютере используйте колесо мыши для масштаба и перетаскивание для перемещения. На телефоне — жесты двумя пальцами.</p></aside></div>
+</main><footer class="wrap"><span>OUR FAMILY STORIES</span><span>Семейная летопись · С любовью</span></footer>
+<script>
+(async()=>{
+ const count=document.getElementById('count'), panel=document.getElementById('details');
+ try{
+  const encoded=await fetch('family-tree-data.txt').then(r=>{if(!r.ok)throw Error('Не удалось загрузить данные');return r.text()});
+  const bytes=Uint8Array.from(atob(encoded.trim()),c=>c.charCodeAt(0));
+  const data=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+  const people=data.people, families=data.families, byId=new Map(people.map(p=>[p.i,p]));
+  const nodes=people.map(p=>({id:p.i,label:p.n||'Имя не указано',shape:p.p?'circularImage':'box',image:p.p||undefined,
+   brokenImage:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#e9e0d3"/><circle cx="50" cy="37" r="18" fill="#b9a18b"/><path d="M15 100c2-24 16-36 35-36s33 12 35 36" fill="#b9a18b"/></svg>'),
+   size:p.p?28:12,shapeProperties:{useBorderWithImage:true},color:{background:p.s==='F'?'#f0e2d7':'#e3e8e4',border:p.s==='F'?'#bd9279':'#8d9f91'},font:{face:'DM Sans',size:13,color:'#40372f'},borderWidth:1.5,margin:10}));
+  const edges=[];
+  families.forEach(f=>{
+   if(f.h&&f.w&&byId.has(f.h)&&byId.has(f.w))edges.push({from:f.h,to:f.w,dashes:true,color:{color:'#b99b83'},width:1, smooth:{type:'curvedCW',roundness:.12}});
+   const parents=[f.h,f.w].filter(id=>id&&byId.has(id));
+   f.c.forEach(ch=>{if(byId.has(ch))parents.forEach(par=>edges.push({from:par,to:ch,arrows:'to',color:{color:'#c7b8a7'},width:1.3,smooth:{type:'cubicBezier',forceDirection:'vertical',roundness:.35}}))});
+  });
+  const network=new vis.Network(document.getElementById('tree'),{nodes:new vis.DataSet(nodes),edges:new vis.DataSet(edges)},{autoResize:true,interaction:{hover:true,navigationButtons:true,keyboard:{enabled:true}},layout:{hierarchical:{enabled:true,direction:'UD',sortMethod:'directed',levelSeparation:145,nodeSpacing:105,treeSpacing:180,blockShifting:true,edgeMinimization:true,parentCentralization:true}},physics:{enabled:false},edges:{smooth:{enabled:true},selectionWidth:2},nodes:{shadow:{enabled:true,color:'rgba(80,60,40,.12)',size:7,x:0,y:3}}});
+  count.textContent=people.length+' человек · '+families.length+' семейных связей';
+  function dateLabel(d){return d?d.replace(/\bJAN\b/i,'янв.').replace(/\bFEB\b/i,'февр.').replace(/\bMAR\b/i,'мар.').replace(/\bAPR\b/i,'апр.').replace(/\bMAY\b/i,'мая').replace(/\bJUN\b/i,'июня').replace(/\bJUL\b/i,'июля').replace(/\bAUG\b/i,'авг.').replace(/\bSEP\b/i,'сент.').replace(/\bOCT\b/i,'окт.').replace(/\bNOV\b/i,'нояб.').replace(/\bDEC\b/i,'дек.'):''}
+  network.on('click',params=>{if(!params.nodes.length)return;const p=byId.get(params.nodes[0]);panel.innerHTML='';const h=document.createElement('h2');h.textContent=p.n||'Имя не указано';panel.append(h);
+   if(p.p){const im=document.createElement('img');im.className='person-photo';im.src=p.p;im.alt=p.n;im.onerror=()=>im.remove();panel.insertBefore(im,h)}
+   const add=(label,value)=>{if(!value)return;const el=document.createElement('p');el.textContent=label+': '+dateLabel(value);panel.append(el)};
+   add('Дата рождения',p.b);add('Дата смерти',p.d);
+   const sex=document.createElement('p');sex.textContent='Пол: '+(p.s==='F'?'женский':p.s==='M'?'мужской':'не указан');panel.append(sex);
+   const fam=p.f?.map(id=>families.find(x=>x.i===id)).filter(Boolean)||[];
+   const spouseIds=fam.map(f=>f.h===p.i?f.w:f.h).filter(Boolean);
+   const spouseNames=spouseIds.map(id=>byId.get(id)?.n).filter(Boolean);
+   if(spouseNames.length){const el=document.createElement('p');el.textContent='Супруг(а): '+spouseNames.join(', ');panel.append(el)}
+   const childIds=fam.flatMap(f=>f.c);const childNames=[...new Set(childIds)].map(id=>byId.get(id)?.n).filter(Boolean);
+   if(childNames.length){const el=document.createElement('p');el.textContent='Дети: '+childNames.join(', ');panel.append(el)}
+  });
+  document.getElementById('fit').onclick=()=>network.fit({animation:{duration:500}});
+  document.getElementById('up').onclick=()=>network.moveTo({scale:network.getScale()*1.25,animation:true});
+  document.getElementById('down').onclick=()=>network.moveTo({scale:network.getScale()/1.25,animation:true});
+  document.getElementById('search').addEventListener('input',e=>{const q=e.target.value.trim().toLocaleLowerCase('ru');if(!q)return;const p=people.find(x=>(x.n||'').toLocaleLowerCase('ru').includes(q));if(p){network.selectNodes([p.i]);network.focus(p.i,{scale:1.1,animation:{duration:450}})}});
+  network.fit({animation:{duration:600}});
+ }catch(e){count.textContent='Не удалось загрузить древо';panel.innerHTML='<h2>Не удалось загрузить данные</h2><p>Обновите страницу чуть позже.</p>';console.error(e)}
+})();
+</script></body></html>
