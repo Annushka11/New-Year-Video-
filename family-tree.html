@@ -36,73 +36,104 @@ footer{border-top:1px solid var(--line);padding:25px 0;color:var(--muted);font-s
 </main><footer class="wrap"><span>OUR FAMILY STORIES</span><span>Семейная летопись · С любовью</span></footer>
 <script>
 (async()=>{
- const count=document.getElementById('count'), panel=document.getElementById('details');
+ const count=document.getElementById('count'), panel=document.getElementById('details'), host=document.getElementById('tree');
  try{
   const encoded=await fetch('family-tree-data.txt').then(r=>{if(!r.ok)throw Error('Не удалось загрузить данные');return r.text()});
   const bytes=Uint8Array.from(atob(encoded.trim()),c=>c.charCodeAt(0));
   const data=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
   const people=data.people, families=data.families, byId=new Map(people.map(p=>[p.i,p]));
   const root=people.find(p=>(p.n||'').includes('Анна')&&(p.n||'').includes('Курткезова')&&(p.b||'').includes('1992'))||people[0];
-  const famByPerson=new Map();
-  families.forEach(f=>[f.h,f.w,...f.c].filter(Boolean).forEach(id=>{if(!famByPerson.has(id))famByPerson.set(id,[]);famByPerson.get(id).push(f)}));
-  const levels=new Map([[root.i,0]]), queue=[root.i];
-  while(queue.length){
-   const id=queue.shift(), level=levels.get(id);
-   (famByPerson.get(id)||[]).forEach(f=>{
+  const famOf=(id)=>families.filter(f=>f.h===id||f.w===id||f.c.includes(id));
+  const rows=new Map([[0,[root.i]]]), levels=new Map([[root.i,0]]), links=[];
+  const add=(level,id)=>{if(!id||!byId.has(id))return; if(!rows.has(level))rows.set(level,[]);if(!rows.get(level).includes(id)){rows.get(level).push(id);levels.set(id,level)}};
+  // Ancestors: each generation is a clean horizontal row.
+  let current=[root.i], seenAnc=new Set(current);
+  for(let gen=1;gen<=4;gen++){
+   const next=[];
+   current.forEach(id=>{
+    const f=families.find(x=>x.c.includes(id));
+    if(!f)return;
     const parents=[f.h,f.w].filter(x=>x&&byId.has(x));
-    if(f.c.includes(id)){
-     parents.forEach(x=>{if(!levels.has(x)){levels.set(x,level-1);queue.push(x)}});
-     f.c.filter(x=>x!==id&&byId.has(x)).forEach(x=>{if(!levels.has(x)){levels.set(x,level);queue.push(x)}});
-    } else if(parents.includes(id)){
-     const spouse=parents.find(x=>x!==id);
-     if(spouse&&!levels.has(spouse)){levels.set(spouse,level);queue.push(spouse)}
-     f.c.filter(x=>byId.has(x)).forEach(x=>{if(!levels.has(x)){levels.set(x,level+1);queue.push(x)}});
-    }
+    parents.forEach(pid=>{if(!seenAnc.has(pid)){seenAnc.add(pid);next.push(pid)}});
+    if(parents.length)links.push({parents,child:id});
    });
+   next.forEach(id=>add(-gen,id));current=next;
+   if(!current.length)break;
   }
-  const visible=(id)=>levels.has(id)&&levels.get(id)>=-4&&levels.get(id)<=3;
-  const shown=people.filter(p=>visible(p.i));
-  const nodes=shown.map(p=>({id:p.i,label:p.n||'Имя не указано',level:levels.get(p.i),
-   shape:p.p?'circularImage':'box',image:p.p||undefined,
-   size:p.i===root.i?42:(p.p?28:12),shapeProperties:{useBorderWithImage:true},
-   color:{background:p.i===root.i?'#d9b59c':(p.s==='F'?'#f0e2d7':'#e3e8e4'),border:p.i===root.i?'#a86f50':(p.s==='F'?'#bd9279':'#8d9f91')},
-   font:{face:'DM Sans',size:p.i===root.i?17:13,color:'#40372f',bold:p.i===root.i},borderWidth:p.i===root.i?3:1.5,margin:10}));
-  const edges=[], hubs=[];
-  families.forEach((f,index)=>{
-   const parents=[f.h,f.w].filter(id=>id&&visible(id));
-   const children=f.c.filter(id=>visible(id));
-   if(!parents.length||!children.length)return;
-   const hubId='family-'+index;
-   const parentLevel=Math.max(...parents.map(id=>levels.get(id)));
-   const childLevel=Math.min(...children.map(id=>levels.get(id)));
-   const hubLevel=parentLevel<childLevel?parentLevel+0.5:childLevel-0.5;
-   hubs.push({id:hubId,label:'',level:hubLevel,shape:'dot',size:2,color:{background:'#b99b83',border:'#b99b83'},font:{size:1},physics:false});
-   parents.forEach(id=>edges.push({from:id,to:hubId,color:{color:'#b99b83'},width:1.2}));
-   children.forEach(id=>edges.push({from:hubId,to:id,color:{color:'#c7b8a7'},width:1.3,arrows:'to'}));
+  // Descendants: children follow their parent couple, spouses share the same generation.
+  let currentDesc=[root.i], seenDesc=new Set([root.i]);
+  for(let gen=1;gen<=3;gen++){
+   const next=[];
+   currentDesc.forEach(id=>{
+    families.filter(f=>f.h===id||f.w===id).forEach(f=>{
+     const parents=[f.h,f.w].filter(x=>x&&byId.has(x));
+     parents.forEach(pid=>{if(pid!==id&&levels.get(pid)===0)add(0,pid)});
+     const children=f.c.filter(x=>byId.has(x));
+     if(children.length)links.push({parents,children});
+     children.forEach(cid=>{if(!seenDesc.has(cid)){seenDesc.add(cid);next.push(cid)}});
+    });
+   });
+   next.forEach(id=>add(gen,id));currentDesc=next;
+   if(!currentDesc.length)break;
+  }
+  // Add siblings of Anna to her generation, but keep the view focused on her immediate family.
+  const birthFamily=families.find(f=>f.c.includes(root.i));
+  if(birthFamily)birthFamily.c.filter(id=>id!==root.i&&byId.has(id)).forEach(id=>add(0,id));
+  const ordered=[...rows.keys()].sort((x,y)=>x-y), cardW=180, cardH=94, gapX=38, gapY=92;
+  const maxCount=Math.max(...ordered.map(k=>rows.get(k).length));
+  const width=Math.max(1100,maxCount*(cardW+gapX)+160), height=ordered.length*(cardH+gapY)+180;
+  const positions=new Map();
+  ordered.forEach((level)=>{
+   const ids=rows.get(level), rowWidth=ids.length*cardW+(ids.length-1)*gapX;
+   ids.forEach((id,i)=>positions.set(id,{x:(width-rowWidth)/2+i*(cardW+gapX),y:70+ordered.indexOf(level)*(cardH+gapY)}));
   });
-  const network=new vis.Network(document.getElementById('tree'),{nodes:new vis.DataSet([...nodes,...hubs]),edges:new vis.DataSet(edges)},{autoResize:true,
-   interaction:{hover:true,navigationButtons:true,keyboard:{enabled:true},multiselect:false},
-   layout:{hierarchical:{enabled:true,direction:'UD',sortMethod:'directed',levelSeparation:155,nodeSpacing:125,treeSpacing:210,blockShifting:true,edgeMinimization:true,parentCentralization:true}},
-   physics:{enabled:false},edges:{smooth:{enabled:false},selectionWidth:2},nodes:{shadow:{enabled:true,color:'rgba(80,60,40,.10)',size:6,x:0,y:2}}});
-  count.textContent=shown.length+' из '+people.length+' человек · в центре: '+(root.n||'Анна Курткезова');
-  function dateLabel(d){return d?d.replace(/\bJAN\b/i,'янв.').replace(/\bFEB\b/i,'февр.').replace(/\bMAR\b/i,'мар.').replace(/\bAPR\b/i,'апр.').replace(/\bMAY\b/i,'мая').replace(/\bJUN\b/i,'июня').replace(/\bJUL\b/i,'июля').replace(/\bAUG\b/i,'авг.').replace(/\bSEP\b/i,'сент.').replace(/\bOCT\b/i,'окт.').replace(/\bNOV\b/i,'нояб.').replace(/\bDEC\b/i,'дек.'):''}
-  network.on('click',params=>{if(!params.nodes.length)return;const p=byId.get(params.nodes[0]);panel.innerHTML='';const h=document.createElement('h2');h.textContent=p.n||'Имя не указано';panel.append(h);
-   if(p.p){const im=document.createElement('img');im.className='person-photo';im.src=p.p;im.alt=p.n;im.onerror=()=>im.remove();panel.insertBefore(im,h)}
-   const add=(label,value)=>{if(!value)return;const el=document.createElement('p');el.textContent=label+': '+dateLabel(value);panel.append(el)};
-   add('Дата рождения',p.b);add('Дата смерти',p.d);
-   const sex=document.createElement('p');sex.textContent='Пол: '+(p.s==='F'?'женский':p.s==='M'?'мужской':'не указан');panel.append(sex);
-   const fam=p.f?.map(id=>families.find(x=>x.i===id)).filter(Boolean)||[];
-   const spouseIds=fam.map(f=>f.h===p.i?f.w:f.h).filter(Boolean);
-   const spouseNames=spouseIds.map(id=>byId.get(id)?.n).filter(Boolean);
-   if(spouseNames.length){const el=document.createElement('p');el.textContent='Супруг(а): '+spouseNames.join(', ');panel.append(el)}
-   const childIds=fam.flatMap(f=>f.c);const childNames=[...new Set(childIds)].map(id=>byId.get(id)?.n).filter(Boolean);
-   if(childNames.length){const el=document.createElement('p');el.textContent='Дети: '+childNames.join(', ');panel.append(el)}
+  const canvas=document.createElement('div');canvas.style.cssText='position:relative;width:'+width+'px;height:'+height+'px;margin:auto';
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('width',width);svg.setAttribute('height',height);svg.style.cssText='position:absolute;inset:0;overflow:visible;pointer-events:none';
+  const path=(d)=>{const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',d);p.setAttribute('fill','none');p.setAttribute('stroke','#b99b83');p.setAttribute('stroke-width','2');p.setAttribute('stroke-linecap','round');svg.append(p)};
+  links.forEach(link=>{
+   const pp=link.parents.map(id=>positions.get(id)).filter(Boolean);
+   const kids=(link.children||[link.child]).map(id=>positions.get(id)).filter(Boolean);
+   if(!pp.length||!kids.length)return;
+   const parentY=Math.max(...pp.map(p=>p.y+cardH));
+   const midX=pp.length===2?(pp[0].x+cardW/2+pp[1].x+cardW/2)/2:pp[0].x+cardW/2;
+   const junctionY=parentY+30;
+   if(pp.length===2){path('M '+(pp[0].x+cardW/2)+' '+parentY+' V '+junctionY+' H '+(pp[1].x+cardW/2));}
+   else path('M '+midX+' '+parentY+' V '+junctionY);
+   const childXs=kids.map(p=>p.x+cardW/2), minX=Math.min(...childXs),maxX=Math.max(...childXs);
+   path('M '+midX+' '+junctionY+' V '+(junctionY+24)+' H '+((minX+maxX)/2));
+   kids.forEach(k=>{const x=k.x+cardW/2;path('M '+x+' '+(junctionY+24)+' V '+k.y)});
   });
-  document.getElementById('fit').onclick=()=>network.fit({animation:{duration:500}});
-  document.getElementById('up').onclick=()=>network.moveTo({scale:network.getScale()*1.25,animation:true});
-  document.getElementById('down').onclick=()=>network.moveTo({scale:network.getScale()/1.25,animation:true});
-  document.getElementById('search').addEventListener('input',e=>{const q=e.target.value.trim().toLocaleLowerCase('ru');if(!q){network.unselectAll();return}const p=people.find(x=>(x.n||'').toLocaleLowerCase('ru').includes(q));if(p){network.selectNodes([p.i]);network.focus(p.i,{scale:1.1,animation:{duration:450}})}});
-  network.fit({animation:{duration:700}}); if(root) network.focus(root.i,{scale:0.85,animation:{duration:700}});
+  canvas.append(svg);
+  const dateLabel=d=>d||'';
+  const cardNodes=new Map();
+  const makeCard=(p)=>{
+   const el=document.createElement('button');el.type='button';el.style.cssText='position:absolute;width:'+cardW+'px;height:'+cardH+'px;left:'+positions.get(p.i).x+'px;top:'+positions.get(p.i).y+'px;display:flex;align-items:center;gap:10px;text-align:left;padding:10px;background:'+(p.i===root.i?'#ead8c8':'#fffaf4')+';border:1px solid '+(p.i===root.i?'#a86f50':'#d8cbbb')+';border-radius:8px;box-shadow:0 3px 12px rgba(80,60,40,.08);color:#40372f;z-index:1;letter-spacing:0;white-space:normal';
+   if(p.p){const im=document.createElement('img');im.src=p.p;im.style.cssText='width:48px;height:48px;object-fit:cover;border-radius:50%;flex:none';im.onerror=()=>im.remove();el.append(im)}
+   const info=document.createElement('span');info.style.cssText='min-width:0;display:block;font:12px/1.35 "DM Sans",sans-serif';
+   const name=document.createElement('strong');name.textContent=p.n||'Имя не указано';name.style.cssText='display:block;font-weight:600;max-height:34px;overflow:hidden';
+   const dates=document.createElement('small');dates.textContent=[p.b,p.d].filter(Boolean).join(' – ');dates.style.cssText='display:block;margin-top:5px;color:#81766a;font-size:10px';
+   info.append(name,dates);el.append(info);el.onclick=()=>showPerson(p);canvas.append(el);cardNodes.set(p.i,el);
+  };
+  shownIds=[...positions.keys()];
+  shownIds.forEach(id=>makeCard(byId.get(id)));
+  host.innerHTML='';host.style.cssText='height:720px;overflow:auto;background:#fbf8f2;border:1px solid #d8cbbb;border-radius:8px;padding:12px';
+  host.append(canvas);
+  function showPerson(p){
+   panel.innerHTML='';const h=document.createElement('h2');h.textContent=p.n||'Имя не указано';panel.append(h);
+   if(p.p){const im=document.createElement('img');im.className='person-photo';im.src=p.p;im.onerror=()=>im.remove();panel.append(im)}
+   [['Дата рождения',p.b],['Дата смерти',p.d],['Пол',p.s==='F'?'женский':p.s==='M'?'мужской':'не указан']].forEach(([l,v])=>{if(v){const q=document.createElement('p');q.textContent=l+': '+v;panel.append(q)}});
+   const fs=famOf(p.i), spouses=[...new Set(fs.filter(f=>f.h===p.i||f.w===p.i).map(f=>f.h===p.i?f.w:f.h).filter(Boolean))];
+   const children=[...new Set(fs.filter(f=>f.h===p.i||f.w===p.i).flatMap(f=>f.c))];
+   if(spouses.length){const q=document.createElement('p');q.textContent='Супруг(а): '+spouses.map(id=>byId.get(id)?.n).filter(Boolean).join(', ');panel.append(q)}
+   if(children.length){const q=document.createElement('p');q.textContent='Дети: '+children.map(id=>byId.get(id)?.n).filter(Boolean).join(', ');panel.append(q)}
+  }
+  count.textContent=positions.size+' человек в семейной ветви · '+people.length+' в архиве';
+  document.getElementById('fit').onclick=()=>{host.scrollTo({left:Math.max(0,(width-host.clientWidth)/2),top:Math.max(0,(height-host.clientHeight)/2),behavior:'smooth'})};
+  document.getElementById('up').onclick=()=>canvas.style.transform='scale(1.15)';
+  document.getElementById('down').onclick=()=>canvas.style.transform='scale(.9)';
+  document.getElementById('search').addEventListener('input',e=>{const q=e.target.value.trim().toLocaleLowerCase('ru');const p=people.find(x=>(x.n||'').toLocaleLowerCase('ru').includes(q));if(p&&cardNodes.has(p.i)){showPerson(p);host.scrollTo({left:Math.max(0,positions.get(p.i).x-host.clientWidth/2),top:Math.max(0,positions.get(p.i).y-host.clientHeight/2),behavior:'smooth'})}});
+  document.getElementById('fit').click();
  }catch(e){count.textContent='Не удалось загрузить древо';panel.innerHTML='<h2>Не удалось загрузить данные</h2><p>Обновите страницу чуть позже.</p>';console.error(e)}
 })();
 </script></body></html>
