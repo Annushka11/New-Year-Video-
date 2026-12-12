@@ -44,41 +44,30 @@ footer{border-top:1px solid var(--line);padding:25px 0;color:var(--muted);font-s
   const people=data.people, families=data.families, byId=new Map(people.map(p=>[p.i,p]));
   const root=people.find(p=>(p.n||'').includes('Анна')&&(p.n||'').includes('Курткезова')&&(p.b||'').includes('1992'))||people[0];
   const famOf=(id)=>families.filter(f=>f.h===id||f.w===id||f.c.includes(id));
-  const rows=new Map([[0,[root.i]]]), levels=new Map([[root.i,0]]), links=[];
-  const add=(level,id)=>{if(!id||!byId.has(id))return; if(!rows.has(level))rows.set(level,[]);if(!rows.get(level).includes(id)){rows.get(level).push(id);levels.set(id,level)}};
-  // Ancestors: each generation is a clean horizontal row.
-  let current=[root.i], seenAnc=new Set(current);
-  for(let gen=1;gen<=4;gen++){
-   const next=[];
-   current.forEach(id=>{
-    const f=families.find(x=>x.c.includes(id));
-    if(!f)return;
+  // Traverse the entire connected family graph from Anna, without generation limits.
+  const levels=new Map([[root.i,0]]), queue=[root.i];
+  while(queue.length){
+   const id=queue.shift(), level=levels.get(id);
+   families.forEach(f=>{
     const parents=[f.h,f.w].filter(x=>x&&byId.has(x));
-    parents.forEach(pid=>{if(!seenAnc.has(pid)){seenAnc.add(pid);next.push(pid)}});
-    if(parents.length)links.push({parents,child:id});
+    if(f.c.includes(id)){
+     parents.forEach(pid=>{if(!levels.has(pid)){levels.set(pid,level-1);queue.push(pid)}});
+     f.c.filter(cid=>cid!==id&&byId.has(cid)).forEach(cid=>{if(!levels.has(cid)){levels.set(cid,level);queue.push(cid)}});
+    }
+    if(parents.includes(id)){
+     parents.filter(pid=>pid!==id).forEach(pid=>{if(!levels.has(pid)){levels.set(pid,level);queue.push(pid)}});
+     f.c.filter(cid=>byId.has(cid)).forEach(cid=>{if(!levels.has(cid)){levels.set(cid,level+1);queue.push(cid)}});
+    }
    });
-   next.forEach(id=>add(-gen,id));current=next;
-   if(!current.length)break;
   }
-  // Descendants: children follow their parent couple, spouses share the same generation.
-  let currentDesc=[root.i], seenDesc=new Set([root.i]);
-  for(let gen=1;gen<=3;gen++){
-   const next=[];
-   currentDesc.forEach(id=>{
-    families.filter(f=>f.h===id||f.w===id).forEach(f=>{
-     const parents=[f.h,f.w].filter(x=>x&&byId.has(x));
-     parents.forEach(pid=>{if(pid!==id&&levels.get(pid)===0)add(0,pid)});
-     const children=f.c.filter(x=>byId.has(x));
-     if(children.length)links.push({parents,children});
-     children.forEach(cid=>{if(!seenDesc.has(cid)){seenDesc.add(cid);next.push(cid)}});
-    });
-   });
-   next.forEach(id=>add(gen,id));currentDesc=next;
-   if(!currentDesc.length)break;
-  }
-  // Add siblings of Anna to her generation, but keep the view focused on her immediate family.
-  const birthFamily=families.find(f=>f.c.includes(root.i));
-  if(birthFamily)birthFamily.c.filter(id=>id!==root.i&&byId.has(id)).forEach(id=>add(0,id));
+  const rows=new Map(), links=[];
+  levels.forEach((level,id)=>{if(!rows.has(level))rows.set(level,[]);rows.get(level).push(id)});
+  families.forEach(f=>{
+   const parents=[f.h,f.w].filter(id=>id&&levels.has(id));
+   const children=f.c.filter(id=>levels.has(id));
+   if(parents.length&&children.length)links.push({parents,children});
+  });
+  const shownIds=[...levels.keys()];
   const ordered=[...rows.keys()].sort((x,y)=>x-y), cardW=180, cardH=94, gapX=38, gapY=92;
   const maxCount=Math.max(...ordered.map(k=>rows.get(k).length));
   const width=Math.max(1100,maxCount*(cardW+gapX)+160), height=ordered.length*(cardH+gapY)+180;
@@ -128,7 +117,7 @@ footer{border-top:1px solid var(--line);padding:25px 0;color:var(--muted);font-s
    if(spouses.length){const q=document.createElement('p');q.textContent='Супруг(а): '+spouses.map(id=>byId.get(id)?.n).filter(Boolean).join(', ');panel.append(q)}
    if(children.length){const q=document.createElement('p');q.textContent='Дети: '+children.map(id=>byId.get(id)?.n).filter(Boolean).join(', ');panel.append(q)}
   }
-  count.textContent=positions.size+' человек в семейной ветви · '+people.length+' в архиве';
+  count.textContent=positions.size+' из '+people.length+' человек · все поколения показаны';
   document.getElementById('fit').onclick=()=>{host.scrollTo({left:Math.max(0,(width-host.clientWidth)/2),top:Math.max(0,(height-host.clientHeight)/2),behavior:'smooth'})};
   document.getElementById('up').onclick=()=>canvas.style.transform='scale(1.15)';
   document.getElementById('down').onclick=()=>canvas.style.transform='scale(.9)';
